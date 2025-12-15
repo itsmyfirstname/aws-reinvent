@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Install and configure EasyTravel EE on Ubuntu",
+  "parameters": {
+    "OTELEndpointSSMParamName": {
+      "default": "dynatrace-llm-otel-endpoint",
+      "description": "Dynatrace OTEL endpoint",
+      "type": "String"
+    },
+    "BedrockGaurdrailId": {
+      "default": "dxyl6zd9pysu",
+      "description": "Guardrail for bedrock agent",
+      "type": "String"
+    },
+    "AWSModel": {
+      "default": "us.anthropic.claude-sonnet-4-20250514-v1:0",
+      "description": "AWS Model to use",
+      "type": "String"
+    },
+    "StaticAssetsKeyPrefix": {
+      "default": "9629027c-89e5-44df-a002-a1230ddea71c/",
+      "description": "StaticAssetsKeyPrefix",
+      "type": "String"
+    },
+    "AWSEmbeddingModel": {
+      "default": "amazon.titan-embed-text-v2:0",
+      "description": "SSM Parameter for the list of users to create",
+      "type": "String"
+    },
+    "ApiTokenSSMParamName": {
+      "default": "dynatrace-llm-api-token",
+      "description": "Dynatrace api token",
+      "type": "String"
+    },
+    "StaticAssetsBucket": {
+      "default": "ws-assets-prod-iad-r-iad-ed304a55c2ca1aee",
+      "description": "StaticAssetsBucket",
+      "type": "String"
+    },
+    "EasyTravelObjectPath": {
+      "default": "app.zip",
+      "description": "Object path in S3 in addition to Static Assets bucket + prefix",
+      "type": "String"
+    },
+    "DynatraceHostGroupParamName": {
+      "default": "dynatrace-host-group",
+      "description": "SSM Parameter name that stores the Dynatrace host group",
+      "type": "String"
+    }
+  },
+  "mainSteps": [
+    {
+      "inputs": {
+        "runCommand": [
+          "#!/bin/bash\n# Install prerequisites \n# Download AWS CLI v2\nyum update -y\n\n# Clean up any previous installation files\nrm -f awscliv2.zip\nrm -rf aws\n\ncurl \"https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip\" -o \"awscliv2.zip\"\n\n# Unzip the installer\nunzip awscliv2.zip || exit 1\n\n\n# Install AWS CLI\n./aws/install --update\n\n# Verify installation\naws --version\n\n# Clean up installation files\nrm -rf aws awscliv2.zip\n\n# Install Git\nyum update -y\nyum install git -y\n\n# Install Python \nyum install python3 -y\n\nyum install python3-pip -y\n\nyum remove python3-requests -y\n\necho \"Installed all requirements\"\n"
+        ]
+      },
+      "name": "InstallRequirements",
+      "action": "aws:runShellScript"
+    },
+    {
+      "inputs": {
+        "runCommand": [
+          "#!/bin/bash\ncd /home/ec2-user\n# Copy file from S3 \naws s3 cp s3://{{ StaticAssetsBucket }}/{{ StaticAssetsKeyPrefix }}{{ EasyTravelObjectPath }} /home/ec2-user/\n\necho \"Downloaded app file from S3\"\n# Unzip file\nunzip {{ EasyTravelObjectPath }}\n\n# Instal requirements\nyum update -y\ncd /home/ec2-user/gameday-2025-llm-quest\n\npip3 install --upgrade requests\npip3 install -r requirements.txt\n"
+        ]
+      },
+      "name": "GetRepo",
+      "action": "aws:runShellScript"
+    },
+    {
+      "inputs": {
+        "runCommand": [
+          "#!/bin/bash\ncd /home/ec2-user/gameday-2025-llm-quest\necho \"Exporting env variables\"\nexport DT_HOSTGROUP=$(aws ssm get-parameter --name \"{{ DynatraceHostGroupParamName }}\" --with-decryption --query Parameter.Value | tr -d '\\\"')\nexport AWS_EMBEDDING_MODEL=\"{{ AWSEmbeddingModel }}\"\nexport AWS_MODEL=\"{{ AWSModel }}\"\nexport OTEL_ENDPOINT=$(aws ssm get-parameter --name \"{{ OTELEndpointSSMParamName }}\" --with-decryption --query Parameter.Value | tr -d '\\\"')\nexport API_TOKEN=$(aws ssm get-parameter --name \"{{ ApiTokenSSMParamName }}\" --with-decryption --query Parameter.Value | tr -d '\\\"')\n export AWS_KNOWLEDGE_BASE_ID=\"HJFXBBQYEM\"\n\necho $AWS_EMBEDDING_MODEL\necho $AWS_MODEL\necho $OTEL_ENDPOINT\necho $API_TOKEN\n\n# Kill existing instance if running\npkill -f \"python3 /home/ec2-user/gameday-2025-llm-quest/app.py\" || true\n\n# Small delay to ensure process is terminated\nsleep 2\n\n# Start new instance\nnohup python3 /home/ec2-user/gameday-2025-llm-quest/app.py > /var/log/gameday-2025-llm-quest.log 2>&1 &\n\nsleep 10\nexit 0\n"
+        ]
+      },
+      "name": "RunApp",
+      "action": "aws:runShellScript"
+    }
+  ]
+}
